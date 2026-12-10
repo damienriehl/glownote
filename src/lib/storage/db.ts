@@ -1,4 +1,5 @@
 import Dexie, { type EntityTable } from 'dexie';
+import { createAnnotationSearchFilter } from '../annotation-search';
 import type { Annotation, TextQuoteSelector, TextPositionSelector } from '../types';
 import type { ColorId } from '../colors';
 
@@ -69,12 +70,8 @@ export async function updateAnnotationSelectors(
 
 /** Search annotations by text content and notes */
 export async function searchAnnotations(query: string): Promise<Annotation[]> {
-  const q = query.toLowerCase();
   return db.annotations
-    .filter(a =>
-      a.selectedText.toLowerCase().includes(q) ||
-      (a.note ?? '').toLowerCase().includes(q)
-    )
+    .filter(createAnnotationSearchFilter(query))
     .toArray();
 }
 

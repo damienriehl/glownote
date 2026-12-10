@@ -3,6 +3,7 @@
   import SearchBar from '../../components/SearchBar.svelte';
   import ExportControls from '../../components/ExportControls.svelte';
   import ColorPicker from '../../components/ColorPicker.svelte';
+  import { createAnnotationSearchFilter } from '../../lib/annotation-search';
   import { DEFAULT_CATEGORIES, type ColorId } from '../../lib/colors';
   import { getAnnotationsForPage, deleteAnnotation, updateAnnotationNote, updateAnnotationColor } from '../../lib/storage/db';
   import { sendTabMessage } from '../../lib/messages';
@@ -28,11 +29,7 @@
       result = result.filter(a => a.colorId === filterColor);
     }
     if (searchQuery) {
-      const q = searchQuery.toLowerCase();
-      result = result.filter(a =>
-        a.selectedText.toLowerCase().includes(q) ||
-        (a.note ?? '').toLowerCase().includes(q)
-      );
+      result = result.filter(createAnnotationSearchFilter(searchQuery));
     }
     return result;
   }
