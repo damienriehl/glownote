@@ -71,48 +71,46 @@ export function positionSelectorToRange(selector: TextPositionSelector): Range |
 /** Try to resolve a TextQuoteSelector back to a Range using fuzzy text search */
 export function quoteSelectorToRange(selector: TextQuoteSelector): Range | null {
   const bodyText = getBodyText();
-  const searchText = selector.exact;
+  const start = findBestQuotePosition(bodyText, selector);
+  if (start !== -1) return textPositionToRange(start, start + selector.exact.length);
+  return selector.exact ? fuzzyFindRange(bodyText, selector.exact) : null;
+}
 
-  // Find all occurrences
-  const occurrences: number[] = [];
-  let idx = bodyText.indexOf(searchText);
-  while (idx !== -1) {
-    occurrences.push(idx);
-    idx = bodyText.indexOf(searchText, idx + 1);
-  }
+function findBestQuotePosition(bodyText: string, selector: TextQuoteSelector, preferredStart = -1): number {
+  if (!selector.exact) return preferredStart;
 
-  if (occurrences.length === 0) {
-    // Try fuzzy match — search for a substring
-    return fuzzyFindRange(bodyText, searchText);
-  }
+  const maxScore = (selector.prefix ? 2 : 0) + (selector.suffix ? 2 : 0);
+  let bestStart = preferredStart;
+  let bestScore = preferredStart === -1 ? -1 : scoreQuoteContext(bodyText, selector, preferredStart);
+  if (bestScore === maxScore) return bestStart;
 
-  // If only one occurrence, use it
-  if (occurrences.length === 1) {
-    return textPositionToRange(occurrences[0], occurrences[0] + searchText.length);
-  }
-
-  // Multiple occurrences — use prefix/suffix to disambiguate
-  let bestIdx = occurrences[0];
-  let bestScore = -1;
-  for (const occ of occurrences) {
-    let score = 0;
-    if (selector.prefix) {
-      const before = bodyText.slice(Math.max(0, occ - selector.prefix.length), occ);
-      if (before.endsWith(selector.prefix)) score += 2;
-      else if (before.includes(selector.prefix.slice(-8))) score += 1;
-    }
-    if (selector.suffix) {
-      const after = bodyText.slice(occ + searchText.length, occ + searchText.length + selector.suffix.length);
-      if (after.startsWith(selector.suffix)) score += 2;
-      else if (after.includes(selector.suffix.slice(0, 8))) score += 1;
-    }
+  let start = bodyText.indexOf(selector.exact);
+  while (start !== -1) {
+    const score = scoreQuoteContext(bodyText, selector, start);
+    if (score === maxScore) return start;
     if (score > bestScore) {
       bestScore = score;
-      bestIdx = occ;
+      bestStart = start;
     }
+    start = bodyText.indexOf(selector.exact, start + 1);
   }
+  return bestStart;
+}
 
-  return textPositionToRange(bestIdx, bestIdx + searchText.length);
+function scoreQuoteContext(bodyText: string, selector: TextQuoteSelector, start: number): number {
+  let score = 0;
+  if (selector.prefix) {
+    const before = bodyText.slice(Math.max(0, start - selector.prefix.length), start);
+    if (before.endsWith(selector.prefix)) score += 2;
+    else if (before.includes(selector.prefix.slice(-8))) score += 1;
+  }
+  if (selector.suffix) {
+    const end = start + selector.exact.length;
+    const after = bodyText.slice(end, end + selector.suffix.length);
+    if (after.startsWith(selector.suffix)) score += 2;
+    else if (after.includes(selector.suffix.slice(0, 8))) score += 1;
+  }
+  return score;
 }
 
 /** Convert character start/end positions to a Range */
@@ -138,16 +136,13 @@ export function resolveSelectors(
   quote: TextQuoteSelector,
   position: TextPositionSelector
 ): Range | null {
-  // Try position selector first (fast path)
   const posRange = positionSelectorToRange(position);
-  if (posRange) {
-    // Verify it matches the quote
-    const posText = posRange.toString();
-    if (posText === quote.exact) {
-      return posRange;
-    }
+  if (!posRange || posRange.toString() !== quote.exact) {
+    return quoteSelectorToRange(quote);
   }
+  if (!quote.prefix && !quote.suffix) return posRange;
 
-  // Fall back to quote selector (fuzzy)
-  return quoteSelectorToRange(quote);
+  const start = findBestQuotePosition(getBodyText(), quote, position.start);
+  if (start === position.start) return posRange;
+  return textPositionToRange(start, start + quote.exact.length);
 }
