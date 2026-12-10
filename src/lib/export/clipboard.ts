@@ -17,8 +17,7 @@ function fallbackCopy(text: string): boolean {
   document.body.appendChild(textarea);
   textarea.select();
   try {
-    document.execCommand('copy');
-    return true;
+    return document.execCommand('copy');
   } catch {
     return false;
   } finally {
