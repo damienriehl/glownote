@@ -1,12 +1,12 @@
 import type { GlowNoteSettings } from '../types';
-import { DEFAULT_CATEGORIES, type ColorId } from '../colors';
+import { COLOR_IDS, DEFAULT_CATEGORIES, type ColorId } from '../colors';
 
 const SETTINGS_KEY = 'glownote_settings';
 
 function defaultSettings(): GlowNoteSettings {
   const labels = {} as Record<ColorId, string>;
-  for (const [id, cat] of Object.entries(DEFAULT_CATEGORIES)) {
-    labels[id as ColorId] = cat.label;
+  for (const id of COLOR_IDS) {
+    labels[id] = DEFAULT_CATEGORIES[id].label;
   }
   return {
     noteMode: 'popover',
@@ -16,13 +16,35 @@ function defaultSettings(): GlowNoteSettings {
   };
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function normalizeSettings(stored: unknown): GlowNoteSettings {
+  const settings = defaultSettings();
+  if (!isRecord(stored)) return settings;
+
+  const { noteMode, autoSync, activeColorId, categoryLabels } = stored;
+  if (noteMode === 'popover' || noteMode === 'sidepanel') settings.noteMode = noteMode;
+  if (typeof autoSync === 'boolean') settings.autoSync = autoSync;
+  settings.activeColorId = COLOR_IDS.find((id) => id === activeColorId) ?? settings.activeColorId;
+
+  if (isRecord(categoryLabels)) {
+    for (const id of COLOR_IDS) {
+      const label = categoryLabels[id];
+      if (typeof label === 'string' && label.trim()) {
+        settings.categoryLabels[id] = label;
+      }
+    }
+  }
+
+  return settings;
+}
+
 /** Get settings from chrome.storage.sync */
 export async function getSettings(): Promise<GlowNoteSettings> {
   const result = await chrome.storage.sync.get(SETTINGS_KEY);
-  if (result[SETTINGS_KEY]) {
-    return { ...defaultSettings(), ...result[SETTINGS_KEY] };
-  }
-  return defaultSettings();
+  return normalizeSettings(result[SETTINGS_KEY]);
 }
 
 /** Save settings to chrome.storage.sync */
@@ -33,8 +55,8 @@ export async function saveSettings(settings: GlowNoteSettings): Promise<void> {
 /** Listen for settings changes */
 export function onSettingsChange(callback: (settings: GlowNoteSettings) => void): void {
   chrome.storage.sync.onChanged.addListener((changes) => {
-    if (changes[SETTINGS_KEY]?.newValue) {
-      callback({ ...defaultSettings(), ...changes[SETTINGS_KEY].newValue });
+    if (Object.hasOwn(changes, SETTINGS_KEY)) {
+      callback(normalizeSettings(changes[SETTINGS_KEY].newValue));
     }
   });
 }
