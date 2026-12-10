@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { db, saveAnnotation, getAnnotationsForPage, deleteAnnotation, updateAnnotationNote, updateAnnotationColor, normalizeUrl, searchAnnotations } from '../../src/lib/storage/db';
+import { exportPageMarkdown } from '../../src/lib/export/markdown';
 import type { Annotation } from '../../src/lib/types';
 
 function makeAnnotation(overrides: Partial<Annotation> = {}): Annotation {
@@ -74,8 +75,41 @@ describe('storage/db', () => {
     await saveAnnotation(makeAnnotation({ selectedText: 'other stuff', note: 'about quantum' }));
     await saveAnnotation(makeAnnotation({ selectedText: 'unrelated' }));
 
-    const results = await searchAnnotations('quantum');
+    const results = await searchAnnotations('QUANTUM');
     expect(results).toHaveLength(2);
+  });
+
+  it('should match a composed query against decomposed selected text', async () => {
+    const selectedText = 'A cafe\u0301 table';
+    const annotation = makeAnnotation({ selectedText });
+    await saveAnnotation(annotation);
+
+    const results = await searchAnnotations('CAFÉ');
+    expect(results).toEqual([annotation]);
+    const stored = await getAnnotationsForPage(annotation.pageUrl);
+    expect(exportPageMarkdown(stored, annotation.pageTitle, annotation.pageUrl))
+      .toContain(`> "${selectedText}"`);
+  });
+
+  it('should match a decomposed query against a composed note', async () => {
+    const note = 'Review the résumé tomorrow';
+    const annotation = makeAnnotation({ note });
+    await saveAnnotation(annotation);
+
+    const results = await searchAnnotations('RE\u0301SUME\u0301');
+    expect(results).toEqual([annotation]);
+    const stored = await getAnnotationsForPage(annotation.pageUrl);
+    expect(exportPageMarkdown(stored, annotation.pageTitle, annotation.pageUrl))
+      .toContain(`> **Note:** ${note}`);
+  });
+
+  it('should distinguish unaccented and differently accented spellings', async () => {
+    const annotation = makeAnnotation({ selectedText: 'A cafe\u0301 table' });
+    await saveAnnotation(annotation);
+    await saveAnnotation(makeAnnotation({ selectedText: 'A cafe table', note: 'Try the cafè' }));
+
+    expect(await searchAnnotations('café')).toEqual([annotation]);
+    expect(await searchAnnotations('cafe')).not.toContainEqual(annotation);
   });
 
   it('should sort annotations by createdAt', async () => {
