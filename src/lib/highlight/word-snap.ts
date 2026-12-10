@@ -6,6 +6,21 @@
 /** Unicode-aware word character: letters, combining marks, numbers */
 const WORD_CHAR = /[\p{L}\p{M}\p{N}]/u;
 
+/** Return the UTF-16 offset at the start of the code point containing offset. */
+function codePointStart(text: string, offset: number): number {
+  // A supplementary code point one code unit earlier means offset splits the pair.
+  return (text.codePointAt(offset - 1) ?? 0) > 0xffff ? offset - 1 : offset;
+}
+
+function codePointAt(text: string, offset: number): string {
+  const value = text.codePointAt(offset);
+  return value === undefined ? '' : String.fromCodePoint(value);
+}
+
+function isWordCharBefore(text: string, offset: number): boolean {
+  return WORD_CHAR.test(codePointAt(text, codePointStart(text, offset - 1)));
+}
+
 /** Walk backward to find the previous text node (crosses element boundaries) */
 function previousTextNode(node: Node): Text | null {
   let current: Node | null = node;
@@ -55,29 +70,29 @@ export function snapToWordStart(node: Node, offset: number): { node: Node; offse
   if (node.nodeType !== Node.TEXT_NODE) return { node, offset };
 
   const text = node.textContent ?? '';
+  let pos = codePointStart(text, offset);
 
   // Only snap if char at offset is a word char (we're inside a word),
   // OR if we're at end-of-node and previous char is a word char (cross-span entry)
-  const atWordChar = offset < text.length && WORD_CHAR.test(text[offset]);
-  const crossSpanEntry = offset === text.length && offset > 0 && WORD_CHAR.test(text[offset - 1]);
+  const atWordChar = WORD_CHAR.test(codePointAt(text, pos));
+  const crossSpanEntry = pos === text.length && isWordCharBefore(text, pos);
 
   if (!atWordChar && !crossSpanEntry) {
-    return { node, offset };
+    return { node, offset: pos };
   }
 
-  let pos = offset;
-
-  // Walk backward through text while chars are word chars
-  while (pos > 0 && WORD_CHAR.test(text[pos - 1])) {
-    pos--;
+  while (pos > 0) {
+    const previous = codePointStart(text, pos - 1);
+    if (!WORD_CHAR.test(codePointAt(text, previous))) break;
+    pos = previous;
   }
 
-  // If we reached the start and the first char is a word char, try crossing into previous text node
-  if (pos === 0 && text.length > 0 && WORD_CHAR.test(text[0])) {
+  // The word reaches the start of this node, so check its previous neighbor.
+  if (pos === 0) {
     const prev = previousTextNode(node);
     if (prev) {
       const prevText = prev.textContent ?? '';
-      if (prevText.length > 0 && WORD_CHAR.test(prevText[prevText.length - 1])) {
+      if (isWordCharBefore(prevText, prevText.length)) {
         return snapToWordStart(prev, prevText.length);
       }
     }
@@ -91,19 +106,24 @@ export function snapToWordEnd(node: Node, offset: number): { node: Node; offset:
   if (node.nodeType !== Node.TEXT_NODE) return { node, offset };
 
   const text = node.textContent ?? '';
-  let pos = offset;
+  let pos = codePointStart(text, offset);
 
-  // Walk forward through text while chars are word chars
-  while (pos < text.length && WORD_CHAR.test(text[pos])) {
-    pos++;
+  while (pos < text.length) {
+    const char = codePointAt(text, pos);
+    if (!WORD_CHAR.test(char)) {
+      // Finish a separator that contains the endpoint without entering the next word.
+      if (pos < offset) pos += char.length;
+      break;
+    }
+    pos += char.length;
   }
 
   // If we reached the end and the last char is a word char, try crossing into next text node
-  if (pos === text.length && text.length > 0 && WORD_CHAR.test(text[text.length - 1])) {
+  if (pos === text.length && isWordCharBefore(text, pos)) {
     const next = nextTextNode(node);
     if (next) {
       const nextText = next.textContent ?? '';
-      if (nextText.length > 0 && WORD_CHAR.test(nextText[0])) {
+      if (WORD_CHAR.test(codePointAt(nextText, 0))) {
         return snapToWordEnd(next, 0);
       }
     }

@@ -56,6 +56,18 @@ describe('word-snap', () => {
       expect(result.offset).toBe(0);
     });
 
+    it('should snap backward past a supplementary letter', () => {
+      const text = document.createTextNode('!a𐐀bc?');
+      expect(snapToWordStart(text, 4)).toEqual({ node: text, offset: 1 });
+    });
+
+    it('should cross inline nodes with supplementary letters at the join', () => {
+      document.body.innerHTML = '<p><span>!a𐐀</span><em>𐐁b?</em></p>';
+      const left = document.querySelector('span')!.firstChild!;
+      const right = document.querySelector('em')!.firstChild!;
+      expect(snapToWordStart(right, 2)).toEqual({ node: left, offset: 1 });
+    });
+
     it('should stop at punctuation', () => {
       document.body.innerHTML = '<p>hello-world</p>';
       const text = document.querySelector('p')!.firstChild!;
@@ -105,6 +117,18 @@ describe('word-snap', () => {
       expect(result.offset).toBe(2);
     });
 
+    it('should snap forward past a supplementary letter', () => {
+      const text = document.createTextNode('!a𐐀bc?');
+      expect(snapToWordEnd(text, 1)).toEqual({ node: text, offset: 6 });
+    });
+
+    it('should cross inline nodes with supplementary letters at the join', () => {
+      document.body.innerHTML = '<p><span>!a𐐀</span><em>𐐁b?</em></p>';
+      const left = document.querySelector('span')!.firstChild!;
+      const right = document.querySelector('em')!.firstChild!;
+      expect(snapToWordEnd(left, 2)).toEqual({ node: right, offset: 3 });
+    });
+
     it('should stop at punctuation', () => {
       document.body.innerHTML = '<p>hello-world</p>';
       const text = document.querySelector('p')!.firstChild!;
@@ -145,6 +169,41 @@ describe('word-snap', () => {
 
       const snapped = snapRangeToWordBoundaries(range);
       expect(snapped.toString()).toBe('hello');
+    });
+
+    it.each([[3, 5], [2, 3]])(
+      'should preserve the whole letter when snapping offsets %i and %i',
+      (startOffset, endOffset) => {
+        document.body.innerHTML = '<p>!a𐐀bc?</p>';
+        const text = document.querySelector('p')!.firstChild!;
+        const range = document.createRange();
+        range.setStart(text, startOffset);
+        range.setEnd(text, endOffset);
+
+        const snapped = snapRangeToWordBoundaries(range);
+        expect(snapped.toString()).toBe('a𐐀bc');
+        expect(snapped.startOffset).toBe(1);
+        expect(snapped.endOffset).toBe(6);
+      },
+    );
+
+    it('should treat emoji as word separators', () => {
+      const text = document.createTextNode('ab😀cd');
+      expect(snapToWordEnd(text, 1)).toEqual({ node: text, offset: 2 });
+      expect(snapToWordStart(text, 5)).toEqual({ node: text, offset: 4 });
+    });
+
+    it('should preserve an emoji when snapping from within its surrogate pair', () => {
+      document.body.innerHTML = '<p>ab😀cd</p>';
+      const text = document.querySelector('p')!.firstChild!;
+      const range = document.createRange();
+      range.setStart(text, 3);
+      range.collapse(true);
+
+      const snapped = snapRangeToWordBoundaries(range);
+      expect(snapped.toString()).toBe('😀');
+      expect(snapped.startOffset).toBe(2);
+      expect(snapped.endOffset).toBe(4);
     });
 
     it('should return original range if snapped result is whitespace-only', () => {
