@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
   import { renderPdf } from './pdf-renderer';
   import { initPdfHighlighting } from './pdf-annotator';
   import { removeHighlight, addHighlight, hitTestHighlightWithColor, getHighlightRange } from '../lib/highlight/css-highlight';
@@ -16,9 +17,8 @@
   let status = $state('Loading...');
   let activeColor = $state<ColorId>('yellow');
   let annotations = $state<Annotation[]>([]);
-  let editingHighlightId = $state<string | null>(null);
-  let editingColorId = $state<ColorId | null>(null);
   let editCleanup: (() => void) | null = null;
+  let pendingMouseup: ReturnType<typeof setTimeout> | undefined;
 
   // Get original PDF URL from query params
   const params = new URLSearchParams(window.location.search);
@@ -111,16 +111,13 @@
     // Clean up any previous edit mode
     exitPdfEditMode();
 
-    editingHighlightId = annotationId;
-    editingColorId = colorId;
-    status = 'Drag handles to resize — Delete or Cancel below';
-
     const pageDiv = findPageDiv(range.startContainer);
     if (!pageDiv) return;
 
     const rects = Array.from(range.getClientRects()).filter(r => r.width > 0 && r.height > 0);
     if (rects.length === 0) return;
 
+    status = 'Drag handles to resize — Delete or Cancel below';
     const firstRect = rects[0];
     const lastRect = rects[rects.length - 1];
 
@@ -175,8 +172,18 @@
     pageDiv.appendChild(toolbar);
 
     // --- Button handlers ---
-    deleteBtn.addEventListener('click', handleDeleteEditing);
-    cancelBtn.addEventListener('click', handleCancelEditing);
+    deleteBtn.addEventListener('click', onDelete);
+    cancelBtn.addEventListener('click', exitPdfEditMode);
+
+    async function onDelete() {
+      await highlighter.removeHighlightById(annotationId);
+      if (editCleanup === disposeEdit) {
+        exitPdfEditMode();
+        status = 'Highlight deleted';
+        setTimeout(() => status = '', 1500);
+      }
+      await refreshAnnotations();
+    }
 
     // --- Drag logic ---
     let dragging: 'start' | 'end' | null = null;
@@ -240,18 +247,11 @@
       e.preventDefault();
       e.stopPropagation();
 
-      const handle = dragging === 'start' ? startHandle : endHandle;
-      handle.style.pointerEvents = '';
-      dragging = null;
-
-      document.removeEventListener('mousemove', onMouseMove, true);
-      document.removeEventListener('mouseup', onMouseUp, true);
+      stopDragging();
 
       // Persist to DB
-      if (highlighter && editingHighlightId && editingColorId) {
-        highlighter.resizeHighlight(editingHighlightId, currentRange, editingColorId)
-          .then(() => refreshAnnotations());
-      }
+      highlighter.resizeHighlight(annotationId, currentRange, colorId)
+        .then(() => refreshAnnotations());
 
       // Reposition all elements to final position
       const finalRects = Array.from(currentRange.getClientRects()).filter(r => r.width > 0 && r.height > 0);
@@ -262,8 +262,19 @@
       }
     }
 
-    startHandle.addEventListener('mousedown', onMouseDown('start'));
-    endHandle.addEventListener('mousedown', onMouseDown('end'));
+    function stopDragging() {
+      if (!dragging) return;
+      const handle = dragging === 'start' ? startHandle : endHandle;
+      handle.style.pointerEvents = '';
+      dragging = null;
+      document.removeEventListener('mousemove', onMouseMove, true);
+      document.removeEventListener('mouseup', onMouseUp, true);
+    }
+
+    const onStartMouseDown = onMouseDown('start');
+    const onEndMouseDown = onMouseDown('end');
+    startHandle.addEventListener('mousedown', onStartMouseDown);
+    endHandle.addEventListener('mousedown', onEndMouseDown);
 
     // --- Click-outside to dismiss (auto-save already happened on drag mouseup) ---
     function onClickOutside(e: MouseEvent) {
@@ -272,42 +283,29 @@
       exitPdfEditMode();
     }
     // Attach after current event cycle so the triggering click doesn't immediately dismiss
-    setTimeout(() => document.addEventListener('click', onClickOutside, true), 0);
+    const outsideClickTimer = setTimeout(() => document.addEventListener('click', onClickOutside, true), 0);
 
-    // --- Store cleanup ---
-    editCleanup = () => {
+    function disposeEdit() {
+      clearTimeout(outsideClickTimer);
+      document.removeEventListener('click', onClickOutside, true);
+      stopDragging();
+      startHandle.removeEventListener('mousedown', onStartMouseDown);
+      endHandle.removeEventListener('mousedown', onEndMouseDown);
+      deleteBtn.removeEventListener('click', onDelete);
+      cancelBtn.removeEventListener('click', exitPdfEditMode);
       startHandle.remove();
       endHandle.remove();
       toolbar.remove();
-      deleteBtn.removeEventListener('click', handleDeleteEditing);
-      cancelBtn.removeEventListener('click', handleCancelEditing);
-      document.removeEventListener('mousemove', onMouseMove, true);
-      document.removeEventListener('mouseup', onMouseUp, true);
-      document.removeEventListener('click', onClickOutside, true);
-    };
+    }
+    editCleanup = disposeEdit;
   }
 
   function exitPdfEditMode() {
-    if (editCleanup) {
-      editCleanup();
-      editCleanup = null;
-    }
-    editingHighlightId = null;
-    editingColorId = null;
+    clearTimeout(pendingMouseup);
+    pendingMouseup = undefined;
+    editCleanup?.();
+    editCleanup = null;
     status = '';
-  }
-
-  async function handleDeleteEditing() {
-    if (!highlighter || !editingHighlightId) return;
-    await highlighter.removeHighlightById(editingHighlightId);
-    exitPdfEditMode();
-    await refreshAnnotations();
-    status = 'Highlight deleted';
-    setTimeout(() => status = '', 1500);
-  }
-
-  function handleCancelEditing() {
-    exitPdfEditMode();
   }
 
   async function handleExport() {
@@ -325,9 +323,9 @@
     if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
 
-    if (e.key === 'Escape' && editingHighlightId) {
+    if (e.key === 'Escape' && editCleanup) {
       e.preventDefault();
-      handleCancelEditing();
+      exitPdfEditMode();
       return;
     }
 
@@ -364,10 +362,12 @@
   /** Auto-highlight on text selection (mouseup), or enter edit mode on single-click */
   function handleMouseup(e: MouseEvent) {
     // Don't auto-highlight while user is adjusting boundaries in edit mode
-    if (editingHighlightId) return;
+    if (editCleanup) return;
 
     // Short delay so the browser finalizes the selection
-    setTimeout(() => {
+    clearTimeout(pendingMouseup);
+    pendingMouseup = setTimeout(() => {
+      pendingMouseup = undefined;
       const sel = window.getSelection();
       if (sel && sel.toString().trim().length > 0) {
         handleHighlight();
@@ -389,6 +389,8 @@
   $effect(() => {
     if (container && pdfUrl) loadPdf();
   });
+
+  onDestroy(exitPdfEditMode);
 </script>
 
 <svelte:document onkeydown={handleKeydown} onmouseup={handleMouseup} />
