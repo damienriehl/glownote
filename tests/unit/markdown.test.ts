@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { exportPageMarkdown } from '../../src/lib/export/markdown';
 import type { Annotation } from '../../src/lib/types';
 
@@ -21,15 +21,48 @@ function makeAnnotation(overrides: Partial<Annotation> = {}): Annotation {
 }
 
 describe('markdown export', () => {
-  it('should generate YAML front matter', () => {
-    const annotations = [makeAnnotation()];
-    const md = exportPageMarkdown(annotations, 'Test Article', 'https://example.com/article');
+  it('keeps the ordinary front matter and highlight layout stable', () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-01-02T03:04:05.000Z'));
+      const annotations = [makeAnnotation({ note: 'This is important' })];
+      const md = exportPageMarkdown(annotations, 'Test Article', 'https://example.com/article');
 
-    expect(md).toContain('---');
-    expect(md).toContain('source_url: "https://example.com/article"');
-    expect(md).toContain('title: "Test Article"');
-    expect(md).toContain('highlight_count: 1');
-    expect(md).toContain('doc_type: "web_highlight"');
+      expect(md).toBe(`---
+source_url: "https://example.com/article"
+title: "Test Article"
+captured_at: "2026-01-02T03:04:05.000Z"
+doc_type: "web_highlight"
+highlight_count: 1
+---
+
+> [!highlight-yellow] Highlight
+> "highlighted text"
+>
+> **Note:** This is important
+>
+> *Location: chars 10-26*
+
+`);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    { kind: 'empty', annotations: [] },
+    { kind: 'populated', annotations: [makeAnnotation()] },
+  ])('round-trips front matter scalars in the $kind export', ({ annotations }) => {
+    const url = 'https://example.com/"quoted"\\path\t\r\n雪';
+    const title = ' "Quoted" \\ title\t\r\nCafé 🌟\u0085\u2028\u2029 ';
+    const md = exportPageMarkdown(annotations, title, url);
+    const scalars = /^---\nsource_url: ([^\r\n]+)\ntitle: ([^\r\n]+)\n/.exec(md);
+
+    expect(scalars).not.toBeNull();
+    const [, encodedUrl, encodedTitle] = scalars!;
+    expect(JSON.parse(encodedUrl)).toBe(url);
+    expect(JSON.parse(encodedTitle)).toBe(title);
+    expect(encodedTitle).not.toMatch(/[\u0085\u2028\u2029]/);
   });
 
   it('should generate highlight callout blocks', () => {
