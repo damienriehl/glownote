@@ -8,8 +8,10 @@ export function exportPageMarkdown(
   pageUrl: string,
   customLabels?: Record<ColorId, string>
 ): string {
+  const frontMatter = `---\nsource_url: ${encodeYamlScalar(pageUrl)}\ntitle: ${encodeYamlScalar(pageTitle)}\n`;
+
   if (annotations.length === 0) {
-    return `---\nsource_url: "${pageUrl}"\ntitle: "${escapeYaml(pageTitle)}"\nhighlight_count: 0\n---\n\nNo highlights on this page.\n`;
+    return `${frontMatter}highlight_count: 0\n---\n\nNo highlights on this page.\n`;
   }
 
   // Sort by document position
@@ -20,7 +22,7 @@ export function exportPageMarkdown(
   const capturedAt = new Date().toISOString();
 
   // YAML front matter
-  let md = `---\nsource_url: "${pageUrl}"\ntitle: "${escapeYaml(pageTitle)}"\ncaptured_at: "${capturedAt}"\ndoc_type: "web_highlight"\nhighlight_count: ${sorted.length}\n---\n\n`;
+  let md = `${frontMatter}captured_at: "${capturedAt}"\ndoc_type: "web_highlight"\nhighlight_count: ${sorted.length}\n---\n\n`;
 
   // Highlight blocks
   for (const annotation of sorted) {
@@ -41,9 +43,11 @@ export function exportPageMarkdown(
   return md;
 }
 
-/** Escape special YAML characters */
-function escapeYaml(s: string): string {
-  return s.replace(/"/g, '\\"').replace(/\n/g, ' ');
+function encodeYamlScalar(value: string): string {
+  // Escape characters JSON permits literally that YAML may reject or treat as line breaks.
+  return JSON.stringify(value).replace(/[\u007f-\u009f\u2028\u2029\ufffe\uffff]/g, (character) =>
+    `\\u${character.charCodeAt(0).toString(16).padStart(4, '0')}`
+  );
 }
 
 /** Escape text for blockquote lines */
