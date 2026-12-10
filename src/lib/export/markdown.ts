@@ -30,7 +30,7 @@ export function exportPageMarkdown(
       ?? DEFAULT_CATEGORIES[annotation.colorId]?.label
       ?? annotation.colorId;
 
-    md += `> [!highlight-${annotation.colorId}] ${label}\n`;
+    md += `> [!highlight-${annotation.colorId}] ${escapeBlockquote(label)}\n`;
     md += `> "${escapeBlockquote(annotation.selectedText)}"\n`;
 
     if (annotation.note) {
@@ -50,7 +50,7 @@ function encodeYamlScalar(value: string): string {
   );
 }
 
-/** Escape text for blockquote lines */
+/** Normalize line endings and prefix blockquote continuation lines. */
 function escapeBlockquote(s: string): string {
-  return s.replace(/\n/g, '\n> ');
+  return s.replace(/\r\n?|\n/g, '\n> ');
 }

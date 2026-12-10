@@ -49,6 +49,72 @@ highlight_count: 1
     }
   });
 
+  it('keeps mixed line endings and blank lines inside adjacent callouts', () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-01-02T03:04:05.000Z'));
+      const annotations = [
+        makeAnnotation({
+          selectedText: 'First line\r\nSecond line\rThird line\n\nLast line',
+          note: 'First note\r\nSecond note\rThird note\nLast note',
+        }),
+        makeAnnotation({
+          id: 'second',
+          colorId: 'pink',
+          selectors: {
+            quote: { type: 'TextQuoteSelector', exact: 'highlighted text', prefix: '', suffix: '' },
+            position: { type: 'TextPositionSelector', start: 80, end: 96 },
+          },
+        }),
+      ];
+      const labels = {
+        yellow: 'Key Finding\r\nEvidence\rContext\nSummary',
+        pink: 'Important',
+        blue: 'Definition',
+        green: 'Agree',
+        orange: 'Question',
+        purple: 'Disagree',
+      };
+
+      expect(exportPageMarkdown(annotations, 'Test Article', 'https://example.com/article', labels))
+        .toBe([
+          '---',
+          'source_url: "https://example.com/article"',
+          'title: "Test Article"',
+          'captured_at: "2026-01-02T03:04:05.000Z"',
+          'doc_type: "web_highlight"',
+          'highlight_count: 2',
+          '---',
+          '',
+          '> [!highlight-yellow] Key Finding',
+          '> Evidence',
+          '> Context',
+          '> Summary',
+          '> "First line',
+          '> Second line',
+          '> Third line',
+          '> ',
+          '> Last line"',
+          '>',
+          '> **Note:** First note',
+          '> Second note',
+          '> Third note',
+          '> Last note',
+          '>',
+          '> *Location: chars 10-26*',
+          '',
+          '> [!highlight-pink] Important',
+          '> "highlighted text"',
+          '>',
+          '> *Location: chars 80-96*',
+          '',
+          '',
+        ].join('\n'));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it.each([
     { kind: 'empty', annotations: [] },
     { kind: 'populated', annotations: [makeAnnotation()] },
