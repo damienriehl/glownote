@@ -5,11 +5,17 @@ import { addHighlight, clearAllHighlights } from './css-highlight';
 
 /** Orphaned annotations that couldn't be re-anchored */
 let orphanedAnnotations: Annotation[] = [];
+let latestRequestId = 0;
 
 /** Re-render all annotations for the current page */
 export async function reanchorPage(): Promise<{ anchored: number; orphaned: number }> {
+  const requestId = ++latestRequestId;
   const url = window.location.href;
   const annotations = await getAnnotationsForPage(url);
+
+  if (requestId !== latestRequestId || window.location.href !== url) {
+    return { anchored: 0, orphaned: 0 };
+  }
 
   clearAllHighlights();
   orphanedAnnotations = [];
@@ -52,7 +58,9 @@ export function observeDomChanges(): MutationObserver {
       if (debounceTimer) clearTimeout(debounceTimer);
       debounceTimer = setTimeout(() => {
         pendingMutations = 0;
-        reanchorPage();
+        void reanchorPage().catch((error) => {
+          console.warn('GlowNote: Could not restore highlights after a DOM change', error);
+        });
       }, 500);
     }
   });

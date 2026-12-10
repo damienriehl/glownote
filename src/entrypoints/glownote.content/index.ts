@@ -96,7 +96,11 @@ export default defineContentScript({
 
     // Watch for DOM changes and SPA navigation
     observeDomChanges();
-    watchSpaNavigation(() => reanchorPage());
+    watchSpaNavigation(() => {
+      void reanchorPage().catch((error) => {
+        console.warn('GlowNote: Could not restore highlights after navigation', error);
+      });
+    });
 
     let activeColorId: ColorId = 'yellow';
     let lastHighlightId: string | null = null;
